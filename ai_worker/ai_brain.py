@@ -142,17 +142,22 @@ def session_from_utc(now: datetime) -> str:
     return "Closed"
 
 def sync_calendar() -> None:
+    """Pull this week's Forex Factory calendar -> upsert all relevant currencies & impacts."""
     try:
         r = requests.get(FF_CAL_URL, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
         if r.status_code != 200:
             print(f"[calendar] fetch failed {r.status_code}")
             return
         events = r.json()
+        allowed_currencies = {"USD", "EUR", "GBP", "JPY", "CNY", "AUD", "CAD", "CHF", "NZD"}
+        impact_map = {"high": "High", "medium": "Medium", "low": "Low", "holiday": "Holiday"}
         rows = []
         for ev in events:
-            if str(ev.get("country", "")).upper() != "USD":
+            cur = str(ev.get("country", "")).upper()
+            if cur not in allowed_currencies:
                 continue
-            if str(ev.get("impact", "")).lower() != "high":
+            imp_raw = str(ev.get("impact", "")).lower()
+            if imp_raw not in impact_map:
                 continue
             date_str = ev.get("date", "")
             if not date_str:
@@ -164,13 +169,13 @@ def sync_calendar() -> None:
                 dt_utc = dt.astimezone(timezone.utc)
             except Exception:
                 continue
-            eid = f"ff_{ev.get('title','')}_{dt_utc.strftime('%Y%m%d%H%M')}"
+            eid = f"ff_{cur}_{ev.get('title','')}_{dt_utc.strftime('%Y%m%d%H%M')}"
             eid = eid.replace(" ", "_")[:120]
             rows.append({
                 "event_id": eid,
                 "time_utc": dt_utc.isoformat(),
-                "currency": "USD",
-                "impact": "High",
+                "currency": cur,
+                "impact": impact_map[imp_raw],
                 "event_name": ev.get("title", "Unknown"),
                 "forecast": str(ev.get("forecast", "")) or None,
                 "previous": str(ev.get("previous", "")) or None,
@@ -179,7 +184,7 @@ def sync_calendar() -> None:
             })
         if rows:
             sb_upsert("economic_calendar", rows, "event_id")
-            print(f"[calendar] synced {len(rows)} USD high-impact events")
+            print(f"[calendar] synced {len(rows)} events across currencies")
     except Exception as e:
         print(f"[calendar] error: {e}")
 
